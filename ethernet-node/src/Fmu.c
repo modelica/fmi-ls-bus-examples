@@ -90,7 +90,11 @@ FMI3_Export fmi3Instance fmi3InstantiateCoSimulation(fmi3String instanceName,
         return NULL;
     }
 
-    fmuInstance->InstanceName = _strdup(instanceName);
+    fmuInstance->InstanceName = malloc(strlen(instanceName) + 1);
+    if (fmuInstance->InstanceName != NULL)
+    {
+        strcpy(fmuInstance->InstanceName, instanceName);
+    }
     fmuInstance->InstanceEnvironment = instanceEnvironment;
     fmuInstance->LogMessageCallback = NULL;
     fmuInstance->State = FMU_STATE_INSTANTIATED;
