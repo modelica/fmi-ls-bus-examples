@@ -18,6 +18,7 @@ typedef enum
     FMU_VAR_TX_CLOCK = 3,
 
     FMU_VAR_BUS_NOTIFICATIONS = 128,
+    FMU_VAR_IS_COMMANDER = 129,
     FMU_VAR_SIMULATION_TIME = 1024
 } FmuVariables;
 
@@ -40,6 +41,12 @@ struct AppType
 
     fmi3Float64 NextTransmitTime;
     fmi3Float64 SimulationTime;
+
+    // The LIN Commander sends a Header every TransmitInterval, the Responder answers it.
+    fmi3Boolean IsCommander;
+    bool Configured;            // BAUDRATE and NODE_TYPE sent
+    bool ResponsePending;       // a Header to answer was received
+    fmi3LsBusLinID ResponseId;
 };
 
 
@@ -55,9 +62,7 @@ AppType* App_Instantiate(void)
     FMI3_LS_BUS_BUFFER_INFO_INIT(&app->RxBufferInfo, app->RxBuffer, sizeof(app->RxBuffer));
     FMI3_LS_BUS_BUFFER_INFO_INIT(&app->TxBufferInfo, app->TxBuffer, sizeof(app->TxBuffer));
 
-    // Create bus configuration operations
-    FMI3_LS_BUS_LIN_CREATE_OP_CONFIGURATION_BAUDRATE(&app->TxBufferInfo, 19200);
-    app->TxClock = fmi3ClockActive;
+    // The bus configuration operations are created at the first step, once the role (IsCommander) is known
 
     // Schedule next transmission
     app->NextTransmitTime = TransmitInterval;
@@ -76,22 +81,42 @@ bool App_DoStep(FmuInstance* instance, fmi3Float64 currentTime, fmi3Float64 targ
 {
     instance->App->SimulationTime = currentTime;
 
-    // Send transmit operations with the given interval until we reach the target time
-    while (instance->App->NextTransmitTime <= targetTime)
+    // Configuration before the first Transmit (FMI-LS-BUS 1.3: NODE_TYPE is required)
+    if (!instance->App->Configured)
+    {
+        FMI3_LS_BUS_LIN_CREATE_OP_CONFIGURATION_BAUDRATE(&instance->App->TxBufferInfo, 19200);
+        FMI3_LS_BUS_LIN_CREATE_OP_CONFIGURATION_NODE_TYPE(&instance->App->TxBufferInfo,
+            instance->App->IsCommander ? FMI3_LS_BUS_LIN_NODE_TYPE_LIN_COMMANDER : FMI3_LS_BUS_LIN_NODE_TYPE_LIN_RESPONDER);
+        instance->App->Configured = true;
+    }
+
+    // The Responder answers the Header received in the previous event
+    if (instance->App->ResponsePending)
+    {
+        const fmi3Byte data[4] = {1, 2, 3, 4};
+
+        LogFmuMessage(instance, fmi3OK, "Info", "Transmitting LIN response with ID %u at internal time %f",
+                      instance->App->ResponseId, currentTime);
+        FMI3_LS_BUS_LIN_CREATE_OP_TRANSMIT(&instance->App->TxBufferInfo, FMI3_LS_BUS_LIN_FRAME_PART_RESPONSE,
+                                           instance->App->ResponseId, FMI3_LS_BUS_LIN_CHECKSUM_TYPE_ENHANCED_CHECKSUM,
+                                           sizeof(data), data);
+        instance->App->ResponsePending = false;
+    }
+
+    // The Commander sends a Header with the given interval until we reach the target time
+    while (instance->App->IsCommander && instance->App->NextTransmitTime <= targetTime)
     {
         instance->App->SimulationTime = instance->App->NextTransmitTime;
 
-        // We are transmitting a whole frame (header and response) with a constant LIN ID and payload
+        // We are transmitting a Header with a constant LIN ID; the Responder sends the Response
         const fmi3LsBusLinID id = 0x1;
-        const fmi3Byte data[4] = {1, 2, 3, 4};
 
-        LogFmuMessage(instance, fmi3OK, "Info", "Transmitting LIN frame with ID %u at internal time %f", id,
+        LogFmuMessage(instance, fmi3OK, "Info", "Transmitting LIN header with ID %u at internal time %f", id,
                       instance->App->NextTransmitTime);
 
         // Create a LIN transmit operation
-        FMI3_LS_BUS_LIN_CREATE_OP_TRANSMIT(&instance->App->TxBufferInfo,
-                                           FMI3_LS_BUS_LIN_FRAME_PART_HEADER | FMI3_LS_BUS_LIN_FRAME_PART_RESPONSE, id,
-                                           FMI3_LS_BUS_LIN_CHECKSUM_TYPE_ENHANCED_CHECKSUM, sizeof(data), data);
+        FMI3_LS_BUS_LIN_CREATE_OP_TRANSMIT(&instance->App->TxBufferInfo, FMI3_LS_BUS_LIN_FRAME_PART_HEADER, id,
+                                           FMI3_LS_BUS_LIN_CHECKSUM_TYPE_ENHANCED_CHECKSUM, 0, (const fmi3Byte*)"");
 
         // Check that operation was created successfully
         if (!instance->App->TxBufferInfo.status)
@@ -135,8 +160,20 @@ void App_UpdateDiscreteStates(FmuInstance* instance)
             if (operation->opCode == FMI3_LS_BUS_LIN_OP_TRANSMIT)
             {
                 const fmi3LsBusLinOperationTransmit* transmitOp = (fmi3LsBusLinOperationTransmit*)operation;
-                LogFmuMessage(instance, fmi3OK, "Info", "Received LIN frame with ID %u and length %u", transmitOp->id,
-                              transmitOp->dataLength);
+                if (transmitOp->framePart == FMI3_LS_BUS_LIN_FRAME_PART_HEADER)
+                {
+                    LogFmuMessage(instance, fmi3OK, "Info", "Received LIN header with ID %u", transmitOp->id);
+                    if (!instance->App->IsCommander)
+                    {
+                        instance->App->ResponsePending = true;
+                        instance->App->ResponseId = transmitOp->id;
+                    }
+                }
+                else
+                {
+                    LogFmuMessage(instance, fmi3OK, "Info", "Received LIN response with ID %u and length %u",
+                                  transmitOp->id, transmitOp->dataLength);
+                }
             }
             else if (operation->opCode == FMI3_LS_BUS_LIN_OP_CONFIGURATION ||
                      operation->opCode == FMI3_LS_BUS_LIN_OP_CONFIRM ||
@@ -166,6 +203,12 @@ bool App_SetBoolean(FmuInstance* instance, fmi3ValueReference valueReference, fm
     if (valueReference == FMU_VAR_BUS_NOTIFICATIONS)
     {
         LogFmuMessage(instance, fmi3OK, "Info", "Set Lin_BusNotifications to %u", value);
+        return true;
+    }
+    if (valueReference == FMU_VAR_IS_COMMANDER)
+    {
+        LogFmuMessage(instance, fmi3OK, "Info", "Is LIN commander: %s", value ? "Yes" : "No");
+        instance->App->IsCommander = value;
         return true;
     }
 

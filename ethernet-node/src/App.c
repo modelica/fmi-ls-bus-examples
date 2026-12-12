@@ -55,6 +55,14 @@ AppType* App_Instantiate(void)
     FMI3_LS_BUS_BUFFER_INFO_INIT(&app->RxBufferInfo, app->RxBuffer, sizeof(app->RxBuffer));
     FMI3_LS_BUS_BUFFER_INFO_INIT(&app->TxBufferInfo, app->TxBuffer, sizeof(app->TxBuffer));
 
+    // FMI-LS-BUS 1.3: a node sends its Configuration before its first Transmit
+    {
+        static const fmi3LsBusEthernetPhyTypeCharacter phys[] = "100BASE-T1";
+        FMI3_LS_BUS_ETHERNET_CREATE_OP_CONFIGURATION_SUPPORTED_PHY_TYPES(&app->TxBufferInfo,
+            FMI3_LS_BUS_ETHERNET_MDI_MODE_NONE, sizeof(phys), phys);
+        app->TxClock = fmi3ClockActive;
+    }
+
     // Schedule next transmission
     app->NextTransmitTime = TransmitInterval;
     app->SimulationTime = 0.0;

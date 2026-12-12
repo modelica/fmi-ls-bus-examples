@@ -18,7 +18,7 @@ The following demos are provided for the LIN bus:
 - `lin-bus-simulation`:
     A simple Bus Simulation FMU for connection two LIN nodes.
 - `lin-node`:
-    A LIN node sending a periodic frame using a triggered output clock.
+    A LIN node using a triggered output clock: as LIN Commander, it sends a periodic Header; as LIN Responder, it answers it with a Response.
 
 ## Demos for Ethernet
 

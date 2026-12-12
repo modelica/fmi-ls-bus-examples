@@ -2,7 +2,7 @@
 
 This directory contains a demo FMU a Ethernet node which uses a triggered output clock.
 
-The Ethernet node periodically sends a Ethernet frame with ID `0x1` and 4 bytes of payload every 300ms.
+The Ethernet node first configures its supported PHY type (`100BASE-T1`), then periodically sends a Ethernet frame with ID `0x1` and 4 bytes of payload every 300ms.
 
 The FMU requires a simulator with support for triggered clocks, event mode and variable step size.
 

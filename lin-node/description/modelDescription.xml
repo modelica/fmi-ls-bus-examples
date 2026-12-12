@@ -68,6 +68,7 @@
     <Clock name="LinChannel.Tx_Clock" valueReference="3" causality="output" intervalVariability="triggered" />
 
     <Boolean name="org.fmi_standard.fmi_ls_bus.Lin_BusNotifications" valueReference="128" causality="structuralParameter" variability="fixed" start="false" />
+    <Boolean name="IsCommander" valueReference="129" causality="parameter" variability="fixed" start="false" description="The node is the LIN Commander; otherwise it is a LIN Responder" />
   </ModelVariables>
 
   <ModelStructure>
